@@ -4,7 +4,10 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
 import android.os.Build;
+import android.graphics.Point;
 import android.util.DisplayMetrics;
+import android.view.Display;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 
 import java.util.Map;
@@ -53,9 +56,25 @@ public class KovexTouchService extends AccessibilityService {
     }
 
     private float[] toScreenPx(float nx, float ny) {
-        DisplayMetrics dm = getResources().getDisplayMetrics();
-        float x = Math.max(1f, Math.min(dm.widthPixels - 2f, nx * dm.widthPixels));
-        float y = Math.max(1f, Math.min(dm.heightPixels - 2f, ny * dm.heightPixels));
+        int w = 0;
+        int h = 0;
+        try {
+            WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (wm != null) {
+                Display disp = wm.getDefaultDisplay();
+                Point pt = new Point();
+                disp.getRealSize(pt);
+                w = pt.x;
+                h = pt.y;
+            }
+        } catch (Throwable ignored) {}
+        if (w <= 0 || h <= 0) {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            w = dm.widthPixels;
+            h = dm.heightPixels;
+        }
+        float x = Math.max(1f, Math.min(w - 2f, nx * w));
+        float y = Math.max(1f, Math.min(h - 2f, ny * h));
         return new float[]{x, y};
     }
 
@@ -86,7 +105,6 @@ public class KovexTouchService extends AccessibilityService {
         float[] pt = toScreenPx(nx, ny);
         PointerState st = pointers.get(id);
         if (st == null || st.stroke == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            pointerDown(id, nx, ny);
             return;
         }
         try {
@@ -101,7 +119,7 @@ public class KovexTouchService extends AccessibilityService {
             b.addStroke(cont);
             dispatchGesture(b.build(), null, null);
         } catch (Throwable ignored) {
-            pointerDown(id, nx, ny);
+            pointers.remove(id);
         }
     }
 
