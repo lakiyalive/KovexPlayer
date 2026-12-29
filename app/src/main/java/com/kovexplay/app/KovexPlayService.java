@@ -7,6 +7,10 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
+import android.graphics.Point;
+import android.view.Display;
+import android.view.WindowManager;
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
@@ -72,6 +76,10 @@ public class KovexPlayService extends Service {
 
     private int capW = 1280;
     private int capH = 720;
+    private volatile int lastRawW = 0;
+    private volatile int lastRawH = 0;
+    private volatile int lastRot = -1;
+    private DisplayManager.DisplayListener displayListener;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -135,17 +143,73 @@ public class KovexPlayService extends Service {
         captureThread = new HandlerThread("KovexCapture");
         captureThread.start();
         captureHandler = new Handler(captureThread.getLooper());
+        DisplayManager dman = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+        if (dman != null && displayListener == null) {
+            displayListener = new DisplayManager.DisplayListener() {
+                @Override public void onDisplayAdded(int displayId) {}
+                @Override public void onDisplayRemoved(int displayId) {}
+                @Override public void onDisplayChanged(int displayId) {
+                    checkRotationChange();
+                }
+            };
+            dman.registerDisplayListener(displayListener, captureHandler);
+        }
         rebuildVirtualDisplay();
+    }
+
+    private void checkRotationChange() {
+        if (!running || mediaProjection == null) return;
+        try {
+            WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (wm == null) return;
+            Display disp = wm.getDefaultDisplay();
+            int rot = disp.getRotation();
+            Point pt = new Point();
+            disp.getRealSize(pt);
+            if (rot != lastRot || (pt.x > 0 && pt.y > 0 && (pt.x != lastRawW || pt.y != lastRawH))) {
+                rebuildVirtualDisplay();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (captureHandler != null) {
+            captureHandler.postDelayed(this::checkRotationChange, 150);
+        }
     }
 
     private synchronized void rebuildVirtualDisplay() {
         if (mediaProjection == null) return;
+        try {
+            DisplayManager dman = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+            if (dman != null && displayListener != null) {
+                dman.unregisterDisplayListener(displayListener);
+                displayListener = null;
+            }
+        } catch (Throwable ignored) {}
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Throwable ignored) {}
         try { if (imageReader != null) imageReader.close(); } catch (Throwable ignored) {}
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int sw = dm.widthPixels;
         int sh = dm.heightPixels;
+        try {
+            WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (wm != null) {
+                Display disp = wm.getDefaultDisplay();
+                Point pt = new Point();
+                disp.getRealSize(pt);
+                if (pt.x > 0 && pt.y > 0) {
+                    sw = pt.x;
+                    sh = pt.y;
+                }
+                lastRot = disp.getRotation();
+            }
+        } catch (Throwable ignored) {}
+        lastRawW = sw;
+        lastRawH = sh;
         float maxSide = Math.max(sw, sh);
         float scale = maxSide > targetMaxW ? (targetMaxW / maxSide) : 1f;
         capW = Math.max(320, Math.round(sw * scale) & ~1);
@@ -344,6 +408,10 @@ public class KovexPlayService extends Service {
             JSONObject obj = new JSONObject(jsonStr);
             String t = obj.optString("t", "");
             KovexTouchService ts = KovexTouchService.getInstance();
+            if ("rot".equals(t)) {
+                if (captureHandler != null) captureHandler.post(this::rebuildVirtualDisplay);
+                return;
+            }
             if ("cfg".equals(t)) {
                 int w = obj.optInt("w", 1280);
                 int fps = obj.optInt("fps", 30);
