@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KovexPlay</string>
+    <string name="touch_service_label">KovexPlay Touch Control</string>
+    <string name="touch_service_desc">Allows KovexPlay PC on your local Wi-Fi to inject mouse and keyboard touches so you can play phone games from your PC.</string>
+</resources>
